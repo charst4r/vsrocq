@@ -28,7 +28,7 @@ type errored_sentence = (sentence_id * Loc.t option) option
 
 module SM = Map.Make (Stateid)
 
-type delegation_info = { 
+type delegation_info = {
   job_handle : DelegationManager.job_handle;
   on_completion : (sentence_checking_result -> unit) option;
 }
@@ -58,7 +58,7 @@ let default_options = {
 
 
 
-type delegated_task = { 
+type delegated_task = {
   terminator_id: sentence_id;
   opener_id: sentence_id;
   proof_using: Vernacexpr.section_subset_expr;
@@ -81,17 +81,35 @@ module ProofJob = struct
     | AppendFeedback of Feedback.route_id * Types.sentence_id * (Feedback.level * Loc.t option * Quickfix.t list * Pp.t)
   let appendFeedback (rid,sid) fb = AppendFeedback(rid,sid,fb)
 
+  (* For delegation on Windows, [ast] is [None] in a job sent to the worker
+     process, because its closures cannot be marshalled. The worker reruns
+     synterp on [raw_ast]. *)
+  type task = {
+    id : sentence_id;
+    ast : Synterp.vernac_control_entry option;
+    raw_ast : Vernacexpr.vernac_control;
+    synterp : Vernacstate.Synterp.t;
+    error_recovery : error_recovery_strategy;
+  }
+
   type t = {
-    tasks : executable_sentence list;
+    tasks : task list;
     initial_vernac_state : Vernacstate.t;
     doc_id : int;
     terminator_id : sentence_id;
   }
+
+  let marshallable job =
+    { job with tasks = List.map (fun task -> { task with ast = None }) job.tasks }
+
   let name = "proof"
   let binary_name = "vsrocqtop_proof_worker.opt"
   let initial_pool_size = 1
 
 end
+
+let proof_task_of_sentence ({ id; ast; raw_ast; synterp; error_recovery } : executable_sentence) =
+  { ProofJob.id; ast = Some ast; raw_ast; synterp; error_recovery }
 
 type state = {
   initial : Vernacstate.t;
@@ -231,7 +249,7 @@ let interp_qed_delayed ~doc_id ~proof_using ~state_id ~st =
   let pending = CAst.make @@ Vernacexpr.Proved (opaque, None) in
   let interp = Vernacinterp.interp_qed_delayed_proof ~proof ~st ~control pending in
   let st = { st with interp } in
-  st, success st, assign) 
+  st, success st, assign)
   |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
 
 let id_of_first_task ~default = function
@@ -313,7 +331,7 @@ let is_locally_executed document id =
   | _ -> false
 
 let is_remotely_executed st id = SM.mem id st.delegations
-  
+
 (* TODO: kill all Delegated... *)
 let destroy  { jobs } =
   Queue.iter (fun (h,c,_) -> DelegationManager.cancel_job h; Sel.Event.cancel c) jobs
@@ -355,7 +373,14 @@ let purge_state = function
   | Failure(e,_,_) -> Failure (e,None,None)
 
 (* TODO move to proper place *)
-let worker_execute ~doc_id ~send_back vs { id; ast; synterp; error_recovery } =
+let worker_execute ~doc_id ~send_back vs { ProofJob.id; ast; raw_ast; synterp; error_recovery } =
+  let ast = match ast with
+    | Some ast -> ast
+    | None ->
+      (* Windows worker, see [ProofJob.task]. [vs] holds the state from before
+         this sentence *)
+      Document.synterp ~st:vs.Vernacstate.synterp raw_ast
+  in
   let vs = { vs with Vernacstate.synterp } in
   log.debug (fun () -> "worker interp " ^ Stateid.to_string id);
   let vs, v = interp_ast ~doc_id ~state_id:id ~st:vs ~error_recovery ast in
@@ -410,7 +435,7 @@ type execution_result =
 let interrupt_execution { feedback_pipe = { doc_id } } = ProverThread.interrupt ~doc_id
 
 let promise_execution ~doc_id ~state_id ~st ~error_recovery ast =
-  let promise = ProverThread.eventually_run ~doc_id ~name:"promise_execution" (fun () -> 
+  let promise = ProverThread.eventually_run ~doc_id ~name:"promise_execution" (fun () ->
     interp_ast ~doc_id ~state_id ~st ~error_recovery ast) in
   let promise_to_result p =
     match p with
@@ -439,7 +464,7 @@ let complete_proof ~doc_id vernac_st assign =
     | Error msg -> `Exn (CErrors.UserError msg, Exninfo.null)
     | Ok x -> `Val x)
   |> assign
-          
+
 
 let execute st document vs task : state * execution_result =
   match task with
@@ -487,7 +512,7 @@ let execute st document vs task : state * execution_result =
   | PDelegate { terminator_id; opener_id; last_step_id; tasks; proof_using } ->
       match find_fulfilled_opt document opener_id with
       | Some (Success _) ->
-        let job =  { ProofJob.tasks; initial_vernac_state = vs; doc_id = st.feedback_pipe.doc_id; terminator_id } in
+        let job =  { ProofJob.tasks = List.map proof_task_of_sentence tasks; initial_vernac_state = vs; doc_id = st.feedback_pipe.doc_id; terminator_id } in
         let job_handle = DelegationManager.mk_job_handle (0,terminator_id) in
         (* The proof was successfully opened *)
         let last_vs, _v, assign = interp_qed_delayed ~doc_id:st.feedback_pipe.doc_id ~state_id:terminator_id ~proof_using ~st:vs in
@@ -566,10 +591,9 @@ let invalidate st id =
       Queue.push job st.jobs
     else begin
       Sel.Event.cancel cancellation;
-      removed := List.map (fun e -> PExec e) tasks :: !removed
+      removed := List.map (fun { ProofJob.id } -> id) tasks :: !removed
     end) old_jobs;
-  let st = List.fold_left invalidate1 st
-    List.(concat (map (fun tasks -> map id_of_prepared_task tasks) !removed)) in
+  let st = List.fold_left invalidate1 st (List.concat !removed) in
   st
 
 let get_initial_vernac_state st = st.initial
