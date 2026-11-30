@@ -360,14 +360,6 @@ let prepare_task task : prepared_task list =
           | _ -> [PSkippedProofTerminator terminator]
           end
 
-let id_of_prepared_task = function
-  | PSkip { id } -> id
-  | PBlock { id } -> id
-  | PExec ex -> ex.id
-  | PSkippedProofTerminator ex -> ex.id
-  | PQuery ex -> ex.id
-  | PDelegate { terminator_id } -> terminator_id
-
 let purge_state = function
   | Success _ -> Success None
   | Failure(e,_,_) -> Failure (e,None,None)

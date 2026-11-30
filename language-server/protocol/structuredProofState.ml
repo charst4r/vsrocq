@@ -93,8 +93,20 @@ let proof_of_state st =
   | Some lemmas ->
     Some (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get)
 
-let get_proof st =
+(* The Rocq diff API is so poorly designed that we have to imperatively set a
+   string option to control the behavior of `mk_goal_diff`. We do the required
+   plumbing here. *)
+let string_of_diff_mode = function
+  | Settings.Goals.Diff.Mode.Off -> "off"
+  | On -> "on"
+  | Removed -> "removed"
+
+let set_diff_mode diff_mode =
+  Goptions.set_string_option_value Proof_diffs.opt_name @@ string_of_diff_mode diff_mode
+
+let get_proof ?(printing = PrintingOptions.empty) st =
   Vernacstate.unfreeze_full_state st;
+  PrintingOptions.apply printing;
   match proof_of_state st with
   | None -> None
   | Some proof ->
