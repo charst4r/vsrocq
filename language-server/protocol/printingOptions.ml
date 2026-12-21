@@ -29,8 +29,10 @@ type printing_option = {
 type t = (Goptions.option_name * bool) list
 
 let empty = []
+let depth : int option ref = ref None
+let set_depth d = depth := d
 
-let is_empty overrides = overrides = []
+let is_empty overrides = overrides = [] && !depth = None
 
 let key_of_name name = String.split_on_char ' ' name |> List.filter (fun s -> s <> "")
 
@@ -55,6 +57,9 @@ let set overrides name value =
 let apply overrides =
   if overrides <> [] then begin
     List.iter (fun (key, value) -> Goptions.set_bool_option_value key value) overrides;
+    Option.iter (fun d ->
+      let d = if d <= 0 then max_int else d in
+      Goptions.set_int_option_value ["Printing"; "Depth"] (Some d)) !depth;
     Vernacstate.Interp.invalidate_cache ()
   end
 
