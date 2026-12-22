@@ -32,7 +32,7 @@ let empty = []
 
 (* workaround for rocq-prover/rocq#23073 *)
 [%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20" || rocq = "9.0" || rocq = "9.1"]
-  let set_extern_depth _ = ()
+let set_extern_depth _ = ()
 [%%else]
 let set_extern_depth = PrintingFlags.set_extern_depth
 [%%endif]
