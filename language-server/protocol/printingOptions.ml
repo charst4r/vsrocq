@@ -55,7 +55,7 @@ let set overrides name value =
    restores the flags of the state, and the overrides never leak into the
    execution of a document or into another document. *)
 let apply overrides =
-  if overrides <> [] then begin
+  if not (is_empty overrides) then begin
     List.iter (fun (key, value) -> Goptions.set_bool_option_value key value) overrides;
     Option.iter (fun d ->
       let d = if d <= 0 then max_int else d in
