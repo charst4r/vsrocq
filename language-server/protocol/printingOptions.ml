@@ -29,8 +29,17 @@ type printing_option = {
 type t = (Goptions.option_name * bool) list
 
 let empty = []
+
+(* workaround for rocq-prover/rocq#23073 *)
+[%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20" || rocq = "9.0" || rocq = "9.1"]
+  let set_extern_depth _ = ()
+[%%else]
+let set_extern_depth = PrintingFlags.set_extern_depth
+[%%endif]
 let depth : int option ref = ref None
-let set_depth d = depth := d
+let set_depth d =
+  depth := d;
+  set_extern_depth (match d with Some n when n > 0 -> Some n | _ -> None)
 
 let is_empty overrides = overrides = [] && !depth = None
 
